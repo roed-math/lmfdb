@@ -168,10 +168,13 @@ class KnowlBackend(PostgresBase):
             db = current_site().db
         PostgresBase.__init__(self, 'db_knowl', db)
         self._refresh_connection_capabilities()
-        # we cache knowl titles for 10s
+        # knowl titles and defines are refetched when kwl_knowls has changed,
+        # which is checked at most every 10s
         self.caching_time = 10
         self.cached_titles_timestamp = 0
         self.cached_defines_timestamp = 0
+        self.cached_titles_version = None
+        self.cached_defines_version = None
         self.cached_titles = {}
 
     def _refresh_connection_capabilities(self):
@@ -208,12 +211,33 @@ class KnowlBackend(PostgresBase):
             time.sleep(1)
             return list(self._execute(query, values))
 
+    def _version(self):
+        """
+        A value that changes whenever kwl_knowls does.  Deleting, reviewing
+        and renaming a knowl keep its timestamp, so this is built from the
+        transaction id (xmin) that wrote each row, which a standby such as
+        devmirror reports the same as its primary.
+        """
+        return tuple(self._safe_execute(SQL("SELECT count(*), sum(xmin::text::bigint) FROM kwl_knowls"))[0])
+
+    def _titles_edited(self):
+        """
+        Called after editing cached_titles directly.  An enclosing transaction
+        can still roll the edit back, leaving kwl_knowls and its version as
+        they were, so the cache must be refetched at the next check anyway.
+        """
+        self.cached_titles_version = None
+
     @property
     def titles(self):
         now = time.time()
         if now - self.cached_titles_timestamp > self.caching_time:
             self.cached_titles_timestamp = now
-            self.cached_titles = {elt['id']: elt['title'] for elt in self.get_all_knowls(['id','title'])}
+            # Read before fetching: a change in between is then fetched next time.
+            version = self._version()
+            if version != self.cached_titles_version:
+                self.cached_titles = {elt['id']: elt['title'] for elt in self.get_all_knowls(['id','title'])}
+                self.cached_titles_version = version
         return self.cached_titles
 
     @property
@@ -221,10 +245,13 @@ class KnowlBackend(PostgresBase):
         now = time.time()
         if now - self.cached_defines_timestamp > self.caching_time:
             self.cached_defines_timestamp = now
-            self.cached_defines = defaultdict(list)
-            for elt in self.get_all_defines():
-                for term in elt['defines']:
-                    self.cached_defines[term].append(elt['id'])
+            version = self._version()
+            if version != self.cached_defines_version:
+                self.cached_defines = defaultdict(list)
+                for elt in self.get_all_defines():
+                    for term in elt['defines']:
+                        self.cached_defines[term].append(elt['id'])
+                self.cached_defines_version = version
         return self.cached_defines
 
     def can_read_write_knowls(self):
@@ -380,6 +407,7 @@ class KnowlBackend(PostgresBase):
             inserter = inserter.format(SQL(', ').join(map(Identifier, self._default_fields)), SQL(", ").join(Placeholder() * (len(self._default_fields) + 2)))
             self._execute(inserter, values)
         self.cached_titles[knowl.id] = knowl.title
+        self._titles_edited()
 
     def yaml_export(self, filename, ids=0, fields=None):
         """
@@ -515,9 +543,11 @@ class KnowlBackend(PostgresBase):
         selecter = SQL("SELECT id, last_author, timestamp FROM (SELECT DISTINCT ON (id) id, last_author, timestamp FROM kwl_knowls WHERE type = %s AND source = %s AND status >= 0 ORDER BY id, timestamp) knowls ORDER BY timestamp DESC")
         return self._safe_execute(selecter, [-2, ID])
 
+    # lmfdb_client.database.LMFDBSearchTable has read-only copies of the queries
+    # in get_column_descriptions and get_table_description: change them together
     def get_column_descriptions(self, table):
         fields = ['id'] + self._default_fields
-        selecter = SQL("SELECT {0} FROM (SELECT DISTINCT ON (id) {0} FROM kwl_knowls WHERE id LIKE %s AND type = %s AND status >= %s ORDER BY id, timestamp) knowls ORDER BY id").format(SQL(", ").join(map(Identifier, fields)))
+        selecter = SQL("SELECT {0} FROM (SELECT DISTINCT ON (id) {0} FROM kwl_knowls WHERE id LIKE %s AND type = %s AND status >= %s ORDER BY id, timestamp DESC) knowls ORDER BY id").format(SQL(", ").join(map(Identifier, fields)))
         L = self._safe_execute(selecter, [f"columns.{table}.%", 2, 0])
         return {rec[0].split(".")[-1]: Knowl(rec[0], data=dict(zip(fields, rec))) for rec in L}
 
@@ -541,7 +571,7 @@ class KnowlBackend(PostgresBase):
 
     def get_table_description(self, table):
         fields = ['id'] + self._default_fields
-        selecter = SQL("SELECT {0} FROM (SELECT DISTINCT ON (id) {0} FROM kwl_knowls WHERE id = %s AND type = %s AND status >= %s ORDER BY id, timestamp) knowls ORDER BY id LIMIT 1").format(SQL(", ").join(map(Identifier, fields)))
+        selecter = SQL("SELECT {0} FROM (SELECT DISTINCT ON (id) {0} FROM kwl_knowls WHERE id = %s AND type = %s AND status >= %s ORDER BY id, timestamp DESC) knowls ORDER BY id LIMIT 1").format(SQL(", ").join(map(Identifier, fields)))
         L = self._safe_execute(selecter, [f"tables.{table}", 2, 0])
         if L:
             return Knowl(L[0][0], data=dict(zip(fields, L[0])))
@@ -574,12 +604,14 @@ class KnowlBackend(PostgresBase):
         self._execute(updator, [-2, knowl.id])
         if knowl.id in self.cached_titles:
             self.cached_titles.pop(knowl.id)
+            self._titles_edited()
 
     def resurrect(self, knowl):
         """Sets the status for all deleted copies of the knowl to beta"""
         updator = SQL("UPDATE kwl_knowls SET status=%s WHERE status=%s AND id=%s")
         self._execute(updator, [0, -2, knowl.id])
         self.cached_titles[knowl.id] = knowl.title
+        self._titles_edited()
 
     def review(self, knowl, who, set_beta=False):
         updator = SQL("UPDATE kwl_knowls SET (status, reviewer, reviewer_timestamp) = (%s, %s, %s) WHERE id = %s AND timestamp = %s")
@@ -851,6 +883,7 @@ class KnowlBackend(PostgresBase):
             self._execute(updator, values)
             if knowl.id in self.cached_titles:
                 self.cached_titles[new_name] = self.cached_titles.pop(knowl.id)
+                self._titles_edited()
             knowl.id = new_name
 
     def rename_hyphens(self, execute=False):
