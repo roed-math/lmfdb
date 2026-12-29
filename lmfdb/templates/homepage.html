@@ -1,17 +1,6 @@
-{% extends "base.html" %}
+{% extends "lmfdb_utils/layout.html" %}
 
-{% macro place_code(item, is_top_snippet=False) %}
-{% if code and code[item] %}
-{{ CodeSnippet(code, item).place_code(is_top_snippet=is_top_snippet) }}
-{% endif %}
-{% endmacro %}
-
-
-{% block body -%}
-<div id="layout">
-<div id="page-wrapper">
-<div id="header">
-    <div id="logo"><a href="{{ url_for('index') }}">
+{% block logo %}
 {% if ALPHA %}
     <img src="{{ url_for('static', filename='images/lmfdb-logo-alpha.png') }}" />
 {% else %}
@@ -21,221 +10,16 @@
     <img src="{{ url_for('static', filename='images/lmfdb-logo.png') }}" />
 {% endif %}
 {% endif %}
-</a></div>
-    <div class="right">
-      <div class="upper">
-        <div class="bread">
-          {% if bread %}
-            <a href="{{ url_for('index') }}">&#8962;</a>
-{# there's a house symbol &#x1f3e0; but it does not work on all browsers#}
-            {% for b in bread -%}
-              &rarr; <a href="{{ b[1] }}"> {{ b[0]|striptags }}</a>
-            {% endfor %}
-           {% else %}
-            <a href="{{ url_for('index') }}">&#8962;</a>
-           {% endif %}
-        </div>
-        <div class="topright">
-{# search box does not work (see Issue #2389)
-          <form method="GET" action="{{ url_for('search') }}" id="search-topright">
-            <input type="text" placeholder="search ..." name="q" size="13" />
-          </form>
-#}
-            {% if user_is_admin -%}
-              &middot;
-              <a href="{{ url_for('users.register') }}">Registration Tokens</a>
-            {% endif %}
-            {% if user_is_authenticated -%}
-              &middot;
-              <a href="{{ url_for('users.info') }}">{{ username }}</a>
-              &middot;
-              <a href="{{ url_for('users.logout') }}">Logout</a>
-              <br/>
-            {%- else -%}
-              {# <a href="{{ url_for('users.register_new') }}">Register</a>
-              &middot; #}
-              {% if BETA %}
-              &middot;
-              <a href="{{ url_for('users.info') }}">Login</a>
-              <br/>
-              {% endif %}
-            {%- endif %}
-<!--
-            <span id="communication-wrapper">
-              <img id="communication-img" src="{{ url_for('static', filename='images/progress-green.gif') }}" />
-              <span id="communication"></span>
-            </span>
--->
-          <div class="undertopright">
+{% endblock %}
+
+{% block undertopright %}
             <a href="{{ url_for('citation') }}" >Citation</a>
               &middot;
             <a href="{{ url_for('contact') }}" target="_blank">Feedback</a>
               &middot;
-            <a href="#" id="menutoggle">
-            {%- if g.show_menu -%}
-               Hide Menu
-            {% else %}
-               Show Menu
-            {% endif %}
-            </a>
-          </div>
-        </div>
-{# deleting the confusing prev/next character links,
-   but leaving the code in case it is useful later
-        {% if navi is defined -%}
-          <div id="navi">
-           {% for txt, u in navi -%}
-            <a href="{{ u }}">{{ txt|safe }}</a>
-            {% if not loop.last -%}&middot;{%- endif %}
-           {%- endfor %}
-          </div>
-        {%- elif navi_raw is defined -%}
-          <div id="navi">{{ navi_raw|safe }}</div>
-        {%- endif %}
-#}
-      {# this span inside a div thing is necessary to align it at the bottom, see css #}
+{% endblock %}
 
-        </div>
-        <div id="title">{{ title|safe }}</div>
-
-    </div>
-</div>
-
-{% block sidebar -%}
-{% if g.show_menu %}
-<div id="sidebar">
-{%- include "sidebar.html" -%}
-</div>
-{% else %}
-<div id="sidebar" style="display: none; width=0">
-{%- include "sidebar.html" -%}
-</div>
-<style type="text/css">
-#main { margin-left: 0; }
-</style>
-{% endif %} {# of g.show_menu #}
-{%- endblock sidebar %}
-
- {% macro rightnavig(title, entries) -%}
-   {% if entries %}
-    <h1 class="properties-header">{{ title }}</h1>
-    <div class="properties-body">
-    {% if entries is string %}
-      {# For very large lists of friends, we use javascript #}
-      {{ entries | safe }}
-    {% else %}
-    <ul>
-        {% for text,url in entries %}
-        {% if url %}
-           <li><a href="{{ url }}">{{ text }}</a></li>
-        {% else %}
-           <li>{{ text|safe }}</li>
-        {% endif %}
-        {% endfor %}
-    </ul>
-    {% endif %}
-  </div>
-   {% endif %}
- {%- endmacro %}
-
-{% macro neighbors(title, entries) -%}
-   {% if entries %}
-    <h1 class="properties-header">{{ title }}</h1>
-    <div class="properties-body">
-    <table>
-       {% for description, name, url in entries %}
-       <tr><td>{{ description }}</td><td><a href="{{ url }}">{{ name|safe }}</a></td></tr>
-       {% endfor %}
-    </table>
-  </div>
-   {% endif %}
- {%- endmacro %}
-
-{% if (properties or origins or Linstances or friends or factors_origins or navi or  downloads or related_sections or learnmore) %}
-      <div id="properties">
-    {% if properties %}
-       <h1 class="properties-header">Properties</h1>
-       <div class="properties-body">
-       <table>
-       {% for label, content in properties -%}
-         {% if label %}
-           <tr><td class="label">{{label|safe}}</td><td>
-         {% else %}
-           <tr><td colspan="2" align="center">
-         {% endif %}
-         {% if content is string  -%}
-             {{ content|safe }}</td></tr>
-         {%- else -%}
-           {% for c in content -%}
-            {% if not loop.first -%}<tr><td></td>{%- endif %}
-              {{c|safe}}</td></tr>
-           {%- endfor %}
-         {%- endif %}
-       {%- endfor %}
-      </table>
-      </div>
-    {% endif %}
-
-   {{ rightnavig("Origins", origins) }}
-   {{ rightnavig("Instances", Linstances) }}
-   {{ rightnavig("Related objects", friends) }}
-   {{ rightnavig("Origins of factors", factors_origins) }}
-   {{ neighbors("Nearby objects", navi) }}
-   {{ rightnavig("Downloads", downloads) }}
-   {{ rightnavig("Related sections", related_sections) }}
-   {{ rightnavig("Learn more", learnmore) }}
-    </div>
-    {%- endif %}
-
-<div id="main">
-  <div id="content">
-    {% with msgs = get_flashed_messages(with_categories=true) -%}
-      <div id="flashes">
-        {% for cat, msg in msgs -%}
-          <p class="{{ cat }}">{{ msg }}</p>
-        {%- endfor %}
-      </div>
-    {%- endwith %}
-    <div align="right" style="float: right; padding-left:10px;" id="rawtseticonspot" title="raw/typeset toggle"></div>
-    {% if code %}
-    {{ CodeSnippet(code).show_commands_box() | safe}}
-    {% endif %}
-    {% if KNOWL_ID %}
-    {% if BACKUP_KNOWL_ID %}
-    {{ KNOWL_INC(KNOWL_ID+'.top', title='', backupid=BACKUP_KNOWL_ID+'.top') }}
-    {% else %}
-    {{ KNOWL_INC(KNOWL_ID+'.top', title='') }}
-    {% endif %}
-    {% endif %}
-    {% block content -%}
-    There is nothing here. This is just a template.
-    {%- endblock content %}
-    {% if KNOWL_ID %}
-    {% if BACKUP_KNOWL_ID %}
-    <h2>{{ KNOWL_INC(KNOWL_ID+'.bottom', title='Additional information', backupid=BACKUP_KNOWL_ID+'.bottom') }}</h2>
-    {% else %}
-    <h2>{{ KNOWL_INC(KNOWL_ID+'.bottom', title='Additional information') }}</h2>
-    {% endif %}
-    {% endif %}
-  </div>
-</div>
-
-{% if DEBUG %}
-<div class="debug">
-<p>
-The template for this page is: {{ self._TemplateReference__context.name }}
-</p>
-{% if calling_function %}
-<p>
-The function which was called for this page is: {{calling_function}}
-</p>
-{% endif %}
-</div>
-{% endif %}
-
-</div>{# /#page-wrapper #}
-
-<div id="footer">
+{% block footer %}
     {% if credit -%}
       Data computed by {{ credit|safe }}.<br />
     {%- endif %}
@@ -254,19 +38,11 @@ The function which was called for this page is: {{calling_function}}
       <a href="{{ url_for('acknowledgment') }}">Acknowledgments</a>
       &middot;
       <a href="{{ url_for('editorial_board') }}">Editorial Board</a>
-      {# <a href="{{ 'about' }}">About</a> #}
       &middot;
       {{ current_source|safe }}
-      {# &middot;
-      {{ latest_changeset|safe }} #}
       &middot;
       {{ sage_version|safe }}
       &middot;
       {{ version|safe }}
     </div>
-</div>
-</div>{# /#layout #}
-
-
-
-{%- endblock body %}
+{% endblock %}

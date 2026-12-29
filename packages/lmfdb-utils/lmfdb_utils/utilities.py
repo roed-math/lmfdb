@@ -644,6 +644,8 @@ def code_snippet_knowl(D, full=True):
       - ``filename`` -- a filename within the website's repository
       - ``code`` -- a list of code lines (without trailing \n)
       - ``lines`` -- (optional) a list of line numbers
+      - ``package`` -- (optional) True if the file is part of the installed
+        lmfdb-utils rather than of the website's repository
     - ``full`` -- if False, display only the filename rather than the full path.
 
     The link to the file is given by the site's
@@ -653,7 +655,7 @@ def code_snippet_knowl(D, full=True):
     code = D['code']
     lines = D.get('lines')
     code = '\n'.join(code).replace('<','&lt;').replace('>','&gt;').replace('"', '&quot;')
-    url = current_site().source_url(filename)
+    url = None if D.get('package') else current_site().source_url(filename)
     link_text = "%s on Github" % (filename)
     if not full:
         filename = filename.split('/')[-1]

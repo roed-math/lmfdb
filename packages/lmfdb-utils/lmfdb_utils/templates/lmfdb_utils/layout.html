@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+
+{% macro place_code(item, is_top_snippet=False) %}
+{% if code and code[item] %}
+{{ CodeSnippet(code, item).place_code(is_top_snippet=is_top_snippet) }}
+{% endif %}
+{% endmacro %}
+
+
+{% block body -%}
+<div id="layout">
+<div id="page-wrapper">
+<div id="header">
+    <div id="logo"><a href="{{ url_for('index') }}">
+{% block logo %}
+{% if site.logo %}
+    <img src="{{ url_for('static', filename=site.logo) }}" alt="{{ site.name }}" />
+{% else %}
+    <span class="logo-text">{{ site.name }}</span>
+{% endif %}
+{% endblock logo %}
+</a></div>
+    <div class="right">
+      <div class="upper">
+        <div class="bread">
+          {% if bread %}
+            <a href="{{ url_for('index') }}">&#8962;</a>
+{# there's a house symbol &#x1f3e0; but it does not work on all browsers#}
+            {% for b in bread -%}
+              &rarr; <a href="{{ b[1] }}"> {{ b[0]|striptags }}</a>
+            {% endfor %}
+           {% else %}
+            <a href="{{ url_for('index') }}">&#8962;</a>
+           {% endif %}
+        </div>
+        <div class="topright">
+            {% if user_is_admin -%}
+              &middot;
+              <a href="{{ url_for('users.register') }}">Registration Tokens</a>
+            {% endif %}
+            {% if user_is_authenticated -%}
+              &middot;
+              <a href="{{ url_for('users.info') }}">{{ username }}</a>
+              &middot;
+              <a href="{{ url_for('users.logout') }}">Logout</a>
+              <br/>
+            {%- else -%}
+              {% if BETA or user_can_write %}
+              &middot;
+              <a href="{{ url_for('users.info') }}">Login</a>
+              <br/>
+              {% endif %}
+            {%- endif %}
+          <div class="undertopright">
+            {#- links before the menu toggle, each followed by &middot; -#}
+            {% block undertopright %}{% endblock %}
+            <a href="#" id="menutoggle">
+            {%- if g.show_menu -%}
+               Hide Menu
+            {% else %}
+               Show Menu
+            {% endif %}
+            </a>
+          </div>
+        </div>
+      {# this span inside a div thing is necessary to align it at the bottom, see css #}
+
+        </div>
+        <div id="title">{{ title|safe }}</div>
+
+    </div>
+</div>
+
+{% block sidebar -%}
+{% if g.show_menu %}
+<div id="sidebar">
+{%- include "sidebar.html" -%}
+</div>
+{% else %}
+<div id="sidebar" style="display: none; width=0">
+{%- include "sidebar.html" -%}
+</div>
+<style type="text/css">
+#main { margin-left: 0; }
+</style>
+{% endif %} {# of g.show_menu #}
+{%- endblock sidebar %}
+
+ {% macro rightnavig(title, entries) -%}
+   {% if entries %}
+    <h1 class="properties-header">{{ title }}</h1>
+    <div class="properties-body">
+    {% if entries is string %}
+      {# For very large lists of friends, we use javascript #}
+      {{ entries | safe }}
+    {% else %}
+    <ul>
+        {% for text,url in entries %}
+        {% if url %}
+           <li><a href="{{ url }}">{{ text }}</a></li>
+        {% else %}
+           <li>{{ text|safe }}</li>
+        {% endif %}
+        {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+   {% endif %}
+ {%- endmacro %}
+
+{% macro neighbors(title, entries) -%}
+   {% if entries %}
+    <h1 class="properties-header">{{ title }}</h1>
+    <div class="properties-body">
+    <table>
+       {% for description, name, url in entries %}
+       <tr><td>{{ description }}</td><td><a href="{{ url }}">{{ name|safe }}</a></td></tr>
+       {% endfor %}
+    </table>
+  </div>
+   {% endif %}
+ {%- endmacro %}
+
+{% if (properties or origins or Linstances or friends or factors_origins or navi or  downloads or related_sections or learnmore) %}
+      <div id="properties">
+    {% if properties %}
+       <h1 class="properties-header">Properties</h1>
+       <div class="properties-body">
+       <table>
+       {% for label, content in properties -%}
+         {% if label %}
+           <tr><td class="label">{{label|safe}}</td><td>
+         {% else %}
+           <tr><td colspan="2" align="center">
+         {% endif %}
+         {% if content is string  -%}
+             {{ content|safe }}</td></tr>
+         {%- else -%}
+           {% for c in content -%}
+            {% if not loop.first -%}<tr><td></td>{%- endif %}
+              {{c|safe}}</td></tr>
+           {%- endfor %}
+         {%- endif %}
+       {%- endfor %}
+      </table>
+      </div>
+    {% endif %}
+
+   {{ rightnavig("Origins", origins) }}
+   {{ rightnavig("Instances", Linstances) }}
+   {{ rightnavig("Related objects", friends) }}
+   {{ rightnavig("Origins of factors", factors_origins) }}
+   {{ neighbors("Nearby objects", navi) }}
+   {{ rightnavig("Downloads", downloads) }}
+   {{ rightnavig("Related sections", related_sections) }}
+   {{ rightnavig("Learn more", learnmore) }}
+    </div>
+    {%- endif %}
+
+<div id="main">
+  <div id="content">
+    {% with msgs = get_flashed_messages(with_categories=true) -%}
+      <div id="flashes">
+        {% for cat, msg in msgs -%}
+          <p class="{{ cat }}">{{ msg }}</p>
+        {%- endfor %}
+      </div>
+    {%- endwith %}
+    <div align="right" style="float: right; padding-left:10px;" id="rawtseticonspot" title="raw/typeset toggle"></div>
+    {% if code %}
+    {{ CodeSnippet(code).show_commands_box() | safe}}
+    {% endif %}
+    {% if KNOWL_ID %}
+    {% if BACKUP_KNOWL_ID %}
+    {{ KNOWL_INC(KNOWL_ID+'.top', title='', backupid=BACKUP_KNOWL_ID+'.top') }}
+    {% else %}
+    {{ KNOWL_INC(KNOWL_ID+'.top', title='') }}
+    {% endif %}
+    {% endif %}
+    {% block content -%}
+    There is nothing here. This is just a template.
+    {%- endblock content %}
+    {% if KNOWL_ID %}
+    {% if BACKUP_KNOWL_ID %}
+    <h2>{{ KNOWL_INC(KNOWL_ID+'.bottom', title='Additional information', backupid=BACKUP_KNOWL_ID+'.bottom') }}</h2>
+    {% else %}
+    <h2>{{ KNOWL_INC(KNOWL_ID+'.bottom', title='Additional information') }}</h2>
+    {% endif %}
+    {% endif %}
+  </div>
+</div>
+
+{% if DEBUG %}
+<div class="debug">
+<p>
+The template for this page is: {{ self._TemplateReference__context.name }}
+</p>
+{% if calling_function %}
+<p>
+The function which was called for this page is: {{calling_function}}
+</p>
+{% endif %}
+</div>
+{% endif %}
+
+</div>{# /#page-wrapper #}
+
+<div id="footer">
+{% block footer %}
+    {% if credit -%}
+      Data computed by {{ credit|safe }}.<br />
+    {%- endif %}
+
+    {% if support -%}
+      {{ support|safe }}<br/>
+    {%- endif %}
+    {% if shortthanks %}
+    <h4 style="margin:5px;">{{shortthanks|safe}}</h4>
+    {% endif %}
+    <div>
+      {{ site.name }}
+      {% if current_source %}
+      &middot;
+      {{ current_source|safe }}
+      {% endif %}
+    </div>
+{% endblock footer %}
+</div>
+</div>{# /#layout #}
+
+
+
+{%- endblock body %}

@@ -1,6 +1,18 @@
+"""
+The LMFDB's user accounts are lmfdb-utils' (lmfdb_utils.users); lmfdb.users.main
+adds the LMFDB's own user pages.
 
+lmfdb.users.pwdmanager is the same module object as
+lmfdb_utils.users.pwdmanager, so imports from it keep working.
+"""
 
-from .main import (
+import sys
+
+from lmfdb_utils.users import pwdmanager
+
+sys.modules[__name__ + ".pwdmanager"] = pwdmanager
+
+from .main import (  # noqa: E402
     login_page,
     login_manager,
     admin_required,
@@ -8,13 +20,5 @@ from .main import (
     housekeeping,
 )
 
-assert admin_required  # silence pyflakes
-assert knowl_reviewer_required  # silence pyflakes
-assert housekeeping  # silence pyflakes
-
-from lmfdb.app import app
-
-
-login_manager.init_app(app)
-
-app.register_blueprint(login_page, url_prefix="/users")
+__all__ = ["pwdmanager", "login_page", "login_manager", "admin_required",
+           "knowl_reviewer_required", "housekeeping"]

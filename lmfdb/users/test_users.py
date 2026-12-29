@@ -32,6 +32,14 @@ class UsersTestCase(LmfdbTest):
         assert "Hello O&#39;Neil &amp; &lt;b&gt;&#34;Alice&#34;&lt;/b&gt;, your login was successful!" in page
         assert full_name not in page
 
+    def test_session_of_deleted_account(self):
+        client = self.app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = "$no_such_user"
+        response = client.get("/users/myself")
+        assert response.status_code == 200
+        assert "Logout" not in response.get_data(as_text=True)
+
     def test_user_db(self):
         me = self.get_me('cremona') # any valid user id will do!
         assert me is not None

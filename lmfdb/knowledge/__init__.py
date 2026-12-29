@@ -1,10 +1,18 @@
+"""
+The LMFDB's knowledge database is lmfdb-utils' (lmfdb_utils.knowledge, set up
+by lmfdb_utils.web.init_app in lmfdb/app.py).
 
-from lmfdb.app import app
-from flask import Blueprint
+Its modules keep their old names: lmfdb.knowledge.knowl and
+lmfdb.knowledge.main are the same module objects as lmfdb_utils.knowledge.knowl
+and lmfdb_utils.knowledge.main, so imports from them (in the LMFDB and in
+scripts) keep working, and patching them patches the code that runs.
+"""
 
-knowledge_page = Blueprint("knowledge", __name__, template_folder='templates')
+import sys
 
-from . import main
-assert main
+from lmfdb_utils.knowledge import knowledge_page, knowl, main
 
-app.register_blueprint(knowledge_page, url_prefix="/knowledge")
+sys.modules[__name__ + ".knowl"] = knowl
+sys.modules[__name__ + ".main"] = main
+
+__all__ = ["knowledge_page", "knowl", "main"]

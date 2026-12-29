@@ -22,6 +22,21 @@ jobs:
       matrix:
         package: [lmfdb-client, lmfdb-utils]
     name: ${{ matrix.package }}
+
+    services:
+      # for the tests of lmfdb_utils.schema; an empty image starts no service
+      postgres:
+        image: ${{ matrix.package == 'lmfdb-utils' && 'postgres:16' || '' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
       - uses: actions/checkout@v4
 
@@ -44,10 +59,13 @@ jobs:
           package = os.environ["PACKAGE"]
           module = package.replace("-", "_")
           names = set(zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist())
+          # every module, template and static file of the package
+          root = os.path.join("packages", package)
           sources = {
-              "%s/%s" % (module, f)
-              for f in os.listdir(os.path.join("packages", package, module))
-              if f.endswith(".py")
+              os.path.relpath(os.path.join(path, f), root)
+              for path, dirs, files in os.walk(os.path.join(root, module))
+              for f in files
+              if "__pycache__" not in path and not f.endswith(".pyc")
           }
           missing = sources - names
           assert not missing, "the wheel is missing %s" % sorted(missing)
@@ -56,7 +74,7 @@ jobs:
               assert "lmf/__init__.py" in names
           stray = [n for n in names if n.split("/")[0] not in (module, "lmf") and ".dist-info/" not in n]
           assert not stray, "the wheel contains unexpected files: %s" % stray
-          print("the wheel contains the %d modules of %s" % (len(sources), module))
+          print("the wheel contains the %d files of %s" % (len(sources), module))
           EOF
 
       - name: Install the wheel into a clean venv
@@ -76,3 +94,15 @@ jobs:
           test -z "$(ls -A .)" || { echo 'files were created:'; ls -A; exit 1; }
         env:
           PACKAGE_MODULE: ${{ matrix.package == 'lmfdb-client' && 'lmfdb_client' || 'lmfdb_utils' }}
+
+      - name: Run the tests that need a database
+        if: matrix.package == 'lmfdb-utils'
+        run: |
+          cd empty
+          ../smoke/bin/python -m pytest -v -p no:cacheprovider ../packages/lmfdb-utils/tests/test_schema.py
+        env:
+          LMFDB_UTILS_TEST_DATABASE: postgres
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: postgres
