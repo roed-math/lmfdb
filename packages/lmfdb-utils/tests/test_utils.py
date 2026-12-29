@@ -319,5 +319,29 @@ def test_csrf(app):
     assert token == session["_csrf_token"] == csrf_token()
 
 
+@needs_sage
+def test_magma_empty_lists():
+    from lmfdb_utils.downloader import MagmaLanguage
+    to_lang = MagmaLanguage().to_lang
+    assert to_lang([[]]) == "[[]]"
+    assert to_lang([[], []]) == "[[], []]"
+    assert to_lang([[[]], [[[2, 1]]]]) == "[[[]], [[[2, 1]]]]"
+    assert to_lang([[], [1, "a"]]) == '[*[], [*1, "a"*]*]'
+
+
+@needs_sage
+def test_gp_single_column():
+    from lmfdb_utils.downloader import Downloader, GPLanguage
+
+    class D(Downloader):
+        inclusions = {}
+
+        def __init__(self):
+            pass
+
+    assert 'Map(Mat(["n",row[1]]))' in D().createrecord_code(GPLanguage(), ["n"])
+    assert 'Map(["n",row[1];"m",row[2]])' in D().createrecord_code(GPLanguage(), ["n", "m"])
+
+
 def test_version():
     assert lmfdb_utils.__version__

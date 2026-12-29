@@ -231,6 +231,8 @@ class MagmaLanguage(DownloadLanguage):
             leveled = []
             for x in inp:
                 leveled.extend(x)
+            if not leveled:
+                return "[", "]"
             typ = set(type(x) for x in leveled)
             if len(typ) > 1:
                 return "[*", "*]"
@@ -642,7 +644,11 @@ class Downloader():
             lines = [f"local {', '.join(local_vars)};", f"out := rec({','.join(pairs)});"]
         elif lang.name == "gp":
             pairs = [f'"{col}",row[{i+1}]' for i, col in enumerate(column_names)]
-            lines = [f"out = Map([{';'.join(pairs)}]);"]
+            entries = f"[{';'.join(pairs)}]"
+            if len(pairs) == 1:
+                # Map takes a matrix, but a single row is read as a vector
+                entries = f"Mat({entries})"
+            lines = [f"out = Map({entries});"]
         elif lang.name == "oscar":
             lines = ["out = Dict(zip(columns, row))"]
         else:
