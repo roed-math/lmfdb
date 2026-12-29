@@ -187,11 +187,16 @@ def grant_website_access(db, role, edit=True):
         # belongs to and of PUBLIC, which revoking its own cannot remove
         tables = ["kwl_knowls", "kwl_locks", "userdb.users", "userdb.tokens"]
         # has_any_column_privilege also sees grants on single columns, such as
-        # UPDATE (content) ON kwl_knowls; DELETE can only be granted on tables
+        # UPDATE (content) ON kwl_knowls; the others only exist for tables.
+        # TRIGGER would let the role run code as whoever edits a knowl next.
         left = [rec[0] for rec in db._execute(SQL(
-            "SELECT t || ' ' || p FROM unnest(%s::text[]) t, unnest(ARRAY['INSERT', 'UPDATE', 'DELETE']) p "
-            "WHERE CASE WHEN p = 'DELETE' THEN has_table_privilege(%s, t, p) "
+            "SELECT t || ' ' || p FROM unnest(%s::text[]) t, "
+            "unnest(ARRAY['INSERT', 'UPDATE', 'REFERENCES', 'DELETE', 'TRUNCATE', 'TRIGGER']) p "
+            "WHERE CASE WHEN p IN ('DELETE', 'TRUNCATE', 'TRIGGER') THEN has_table_privilege(%s, t, p) "
             "ELSE has_any_column_privilege(%s, t, p) END"), [tables, role, role])]
+        # whoever can read the tokens can register as an editor
+        if db._execute(SQL("SELECT has_any_column_privilege(%s, 'userdb.tokens', 'SELECT')"), [role]).fetchone()[0]:
+            left.append("userdb.tokens SELECT")
         left += ["userdb.users SELECT " + col for col in _user_columns(db)
                  if col not in ("username", "full_name") and db._execute(SQL(
                      "SELECT has_column_privilege(%s, 'userdb.users', %s, 'SELECT')"), [role, col]).fetchone()[0]]

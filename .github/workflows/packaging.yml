@@ -22,6 +22,21 @@ jobs:
       matrix:
         package: [lmfdb-client, lmfdb-utils]
     name: ${{ matrix.package }}
+
+    services:
+      # for the tests of lmfdb_utils.schema; an empty image starts no service
+      postgres:
+        image: ${{ matrix.package == 'lmfdb-utils' && 'postgres:16' || '' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
       - uses: actions/checkout@v4
 
@@ -79,3 +94,15 @@ jobs:
           test -z "$(ls -A .)" || { echo 'files were created:'; ls -A; exit 1; }
         env:
           PACKAGE_MODULE: ${{ matrix.package == 'lmfdb-client' && 'lmfdb_client' || 'lmfdb_utils' }}
+
+      - name: Run the tests that need a database
+        if: matrix.package == 'lmfdb-utils'
+        run: |
+          cd empty
+          ../smoke/bin/python -m pytest -v -p no:cacheprovider ../packages/lmfdb-utils/tests/test_schema.py
+        env:
+          LMFDB_UTILS_TEST_DATABASE: postgres
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: postgres
