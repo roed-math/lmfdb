@@ -343,5 +343,80 @@ def test_gp_single_column():
     assert 'Map(["n",row[1];"m",row[2]])' in D().createrecord_code(GPLanguage(), ["n", "m"])
 
 
+def make_checkout(path, files):
+    path.mkdir()
+    for name, text in files.items():
+        (path / name).write_text(text)
+    subprocess.run(["git", "init", "-q"], cwd=path, check=True)
+    subprocess.run(["git", "add", "."], cwd=path, check=True)
+    return str(path)
+
+
+@pytest.fixture
+def knowl_code(site, tmp_path):
+    """
+    A site whose checkout refers to some knowls, and a KnowlBackend for it
+    that does not need a database.
+    """
+    if not HAVE_SAGE:
+        pytest.skip("requires Sage")
+    from lmfdb_utils.knowledge.knowl import KnowlBackend
+
+    class CodeSite(site_mod.Site):
+        source_root = make_checkout(tmp_path / "checkout", {
+            "page.html": "\n".join(["<p>"] * 20 + ["{{ KNOWL('my.missing', 'x') }}"] + ["</p>"] * 20),
+            "main.py": "columns = [MathCol('a', 'my.column', 'A')]\nx = KNOWL('my.linked')\n",
+        })
+
+    class Backend(KnowlBackend):
+        def __init__(self):
+            pass
+
+        def get_all_knowls(self, fields=None, types=None):
+            return [{"id": kid} for kid in ["my.column", "my.linked", "my.unused", "doc.search_columns"]]
+
+        def _safe_execute(self, query, values=None):
+            return [(kid, [], "my", kid) for kid in ["my.column", "my.linked", "my.unused", "doc.search_columns"]]
+
+    site_mod.set_current_site(CodeSite())
+    return Backend()
+
+
+def test_knowls_used_by_the_package(knowl_code):
+    # doc.search_columns is only used by lmfdb_utils itself, which the
+    # website's checkout does not contain: renaming it must not go unnoticed
+    assert knowl_code.check_sed_safety("doc.search_columns") == -3
+    assert knowl_code.check_sed_safety("my.linked") == 1
+    assert knowl_code.check_sed_safety("my.unused") == 0
+
+    class K:
+        id, type, source = "doc.search_columns", 0, None
+
+    refs = knowl_code.code_references(K)
+    assert [(D["filename"], D["package"]) for D in refs] == [("lmfdb_utils/templates/download_search_results.html", True)]
+    # there is no page of the website's repository to link to
+    from lmfdb_utils.utilities import code_snippet_knowl
+    type(site_mod.current_site()).source_url_base = "https://example.org/"
+    assert "on Github" not in code_snippet_knowl(refs[0])
+
+
+def test_package_in_the_checkout_is_searched_once(knowl_code, tmp_path, monkeypatch):
+    from lmfdb_utils.knowledge import knowl
+    root = tmp_path / "monorepo"
+    make_checkout(root, {"site.py": "KNOWL('my.linked')\n"})
+    monkeypatch.setattr(knowl, "PACKAGE_DIR", os.path.realpath(root))
+    type(site_mod.current_site()).source_root = str(root)
+    assert knowl.current_site().source_root and knowl._package_grep("my.linked") is None
+    assert knowl._git_grep("my.linked") is not None
+
+
+def test_orphans_and_broken_links(knowl_code):
+    assert dict(knowl_code.orphans()) == {"my": ["my.unused"]}
+    (D, links), = knowl_code.broken_links_code()
+    assert links == ["my.missing"]
+    assert D["filename"] == "page.html" and D["lines"] == [21]
+    assert len(D["code"]) == 5  # the line and its context, not the whole file
+
+
 def test_version():
     assert lmfdb_utils.__version__

@@ -8,7 +8,9 @@ the website's database (see :mod:`lmfdb_utils.schema`).
 
 from collections import defaultdict
 from datetime import timedelta
+from functools import lru_cache
 import logging
+import os
 import re
 import subprocess
 import time
@@ -42,7 +44,7 @@ tabledesc_knowl_re = re.compile(r"tables.([A-Za-z0-9_]+)")
 bottom_knowl_re = re.compile(r"(.*)\.bottom$")
 grep_extractor = re.compile(r'(.+?)([:|-])(\d+)([-|:])(.*)')
 # We need to convert knowl
-link_finder_re = re.compile(r"""(KNOWL(_INC)?\(|kid\s*=|knowl\s*=|th_wrap\s*\()\s*['"]([^'"]+)['"]|""")
+link_finder_re = re.compile(r"""(KNOWL(_INC)?\(|kid\s*=|knowl\s*=|th_wrap\s*\()\s*['"]([^'"]+)['"]""")
 define_fixer = re.compile(r"""\{\{\s*KNOWL(_INC)?\s*\(\s*['"]([^'"]+)['"]\s*,\s*(title\s*=\s*)?([']([^']+)[']|["]([^"]+)["]\s*)\)\s*\}\}""")
 defines_finder_re = re.compile(r"""\*\*([^\*]+)\*\*|\{\{\s*DEFINES\s*\(\s*['"]([^'"]+)['"]""")
 # this one is different from the hashtag regex in main.py,
@@ -134,6 +136,18 @@ class CodeSearchUnavailable(RuntimeError):
     """
 
 
+def _run_git_grep(args, cwd):
+    site = current_site()
+    try:
+        return subprocess.check_output(['git', 'grep'] + list(args), encoding='utf-8', cwd=cwd)
+    except FileNotFoundError:
+        raise CodeSearchUnavailable("The %s code cannot be searched for knowl references, since git is not installed" % site.name)
+    except subprocess.CalledProcessError as err:
+        if err.returncode == 1:  # no matches
+            return None
+        raise CodeSearchUnavailable("The %s code cannot be searched for knowl references (git grep failed)" % site.name) from err
+
+
 def _git_grep(*args):
     """
     Run ``git grep`` with the given arguments in the website's checkout
@@ -147,14 +161,40 @@ def _git_grep(*args):
     site = current_site()
     if site.source_root is None:
         raise CodeSearchUnavailable("The %s code cannot be searched for knowl references, since its location is not known" % site.name)
+    return _run_git_grep(['--full-name'] + list(args), site.source_root)
+
+
+PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+@lru_cache(maxsize=None)
+def _package_in_checkout(source_root):
+    """
+    Whether lmfdb_utils is part of the checkout at ``source_root`` (as in the
+    LMFDB's), so that _git_grep searches it already.  A copy installed in an
+    untracked virtual environment inside the checkout is not.
+    """
+    if source_root is None:
+        return False
     try:
-        return subprocess.check_output(['git', 'grep'] + list(args), encoding='utf-8', cwd=site.source_root)
-    except FileNotFoundError:
-        raise CodeSearchUnavailable("The %s code cannot be searched for knowl references, since git is not installed" % site.name)
-    except subprocess.CalledProcessError as err:
-        if err.returncode == 1:  # no matches
-            return None
-        raise CodeSearchUnavailable("The %s code cannot be searched for knowl references (git grep failed)" % site.name) from err
+        tracked = subprocess.run(['git', 'ls-files', '--', os.path.join(PACKAGE_DIR, 'site.py')],
+                                 capture_output=True, cwd=os.path.realpath(source_root))
+    except OSError:
+        return False
+    return tracked.returncode == 0 and bool(tracked.stdout)
+
+
+def _package_grep(*args):
+    """
+    Like _git_grep, for the templates and code of lmfdb_utils, which refer to
+    knowls too (``doc.search_columns`` for example), when it is installed
+    outside of the website's checkout.  The file names in the output start
+    with ``lmfdb_utils/``.
+    """
+    if _package_in_checkout(current_site().source_root):
+        return None
+    parent, package = os.path.split(PACKAGE_DIR)
+    return _run_git_grep(['--no-index', '-I'] + list(args) + ['--', package], parent)
 
 # We don't use the PostgresTable from psycodict.database
 # since it's aimed at constructing queries for mathematical objects
@@ -712,22 +752,17 @@ class KnowlBackend(PostgresBase):
         """
         kids = {k['id'] for k in self.get_all_knowls(['id'], types=[0]) if not any(k['id'].startswith(x) for x in ["users.", "test."])}
 
-        def filter_from_matches(pattern):
-            output = _git_grep('-E', '--full-name', '--line-number', '--context', '2', pattern)
-            if output is None:
-                return
-            matches = output.split('\n--\n')
-            for match in matches:
-                lines = match.split('\n')
-                for line in lines:
+        def matching_lines(pattern):
+            for grep in (_git_grep, _package_grep):
+                output = grep('-E', '--line-number', '--context', '2', pattern)
+                for line in (output or "").split('\n'):
                     m = grep_extractor.match(line)
                     if m and m.group(2) == ':': # active match rather than context
-                        for kid in extract_links(line):
-                            if kid in kids:
-                                kids.remove(kid)
+                        yield line
 
         # Find references in the codebase
-        filter_from_matches(link_finder_re.pattern)
+        for line in matching_lines(link_finder_re.pattern):
+            kids.difference_update(extract_links(line))
         selecter = SQL("SELECT DISTINCT ON (id) id, links, cat, title FROM kwl_knowls WHERE status >= %s ORDER BY id, timestamp DESC")
         L = self._safe_execute(selecter, [0])
         categories = {}
@@ -738,9 +773,11 @@ class KnowlBackend(PostgresBase):
             for link in rec[1]:
                 if link in kids:
                     kids.remove(link)
-        # Some of these might be spurious since they may occur in the code in strange ways, so we do a grep for all of the ids.
-        pattern = "|".join(kid.replace(".", r"\.") for kid in kids)
-        filter_from_matches(pattern)
+        # Some of these might be spurious since they may occur in the code in other ways, such as MathCol("degree", "nf.degree", "Degree"), so we do a grep for all of the ids in quotes.
+        if kids:
+            pattern = """['"](%s)['"]""" % "|".join(kid.replace(".", r"\.") for kid in kids)
+            for line in matching_lines(pattern):
+                kids.difference_update(re.findall(r"""['"]([^'"]+)['"]""", line))
         # Now group by category
         by_category = defaultdict(list)
         for kid in kids:
@@ -785,8 +822,10 @@ class KnowlBackend(PostgresBase):
 
         A list of dictionaries, with keys
         - 'filename' -- full filename from the root of the website's checkout
-        - 'line' -- line number of match
+        - 'lines' -- line numbers of the matches
         - 'code' -- a list of strings giving two lines of context around the match.
+        - 'package' -- True if the file is instead part of the installed
+          lmfdb-utils, in which case the filename starts with lmfdb_utils/
 
         or None if the code cannot be searched (see CodeSearchUnavailable).
         """
@@ -794,15 +833,17 @@ class KnowlBackend(PostgresBase):
         if knowl.type == 0 and knowl.source is not None and knowl.source != knowl.id:
             # Currently renaming from another name
             kids.append(knowl.source)
-        matches = []
+        references = []
         try:
             for kid in kids:
-                output = _git_grep('--full-name', '--line-number', '--context', '2', """['"]%s['"]""" % (kid.replace('.',r'\.')))
-                if output is not None:
-                    matches.extend(output.split('\n--\n'))
+                for grep in (_git_grep, _package_grep):
+                    output = grep('--line-number', '--context', '2', """['"]%s['"]""" % (kid.replace('.',r'\.')))
+                    if output is not None:
+                        references.extend(dict(self._process_git_grep(match), package=(grep is _package_grep))
+                                          for match in output.split('\n--\n'))
         except CodeSearchUnavailable:
             return None
-        return [self._process_git_grep(match) for match in matches]
+        return references
 
     def check_sed_safety(self, knowlid):
         """
@@ -814,9 +855,15 @@ class KnowlBackend(PostgresBase):
         - -1 if the knowl is referenced but cannot be safely replaced.
         - -2 if the code cannot be searched (see CodeSearchUnavailable), so
             it is unknown whether the knowl is referenced.
+        - -3 if the knowl is referenced by the installed lmfdb-utils, whose
+            code is not the website's to change (it may also be referenced in
+            the website's code).
         """
+        quoted = """['"]%s['"]""" % (knowlid.replace('.',r'\.'))
         try:
-            output = _git_grep("""['"]%s['"]""" % (knowlid.replace('.',r'\.')))
+            if _package_grep(quoted) is not None:
+                return -3
+            output = _git_grep(quoted)
             if output is None:  # no matches
                 return 0
             easy_output = _git_grep(knowlid.replace('.',r'\.'))
@@ -924,7 +971,7 @@ class KnowlBackend(PostgresBase):
         Raises CodeSearchUnavailable if the code cannot be searched.
         """
         all_kids = {k['id'] for k in self.get_all_knowls(['id'])}
-        output = _git_grep('-E', '--full-name', '--line-number', '--context', '2', link_finder_re.pattern)
+        output = _git_grep('-E', '--line-number', '--context', '2', link_finder_re.pattern)
         if output is None:
             return []
         matches = output.split('\n--\n')
