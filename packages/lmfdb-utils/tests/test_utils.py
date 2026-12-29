@@ -343,6 +343,20 @@ def test_gp_single_column():
     assert 'Map(["n",row[1];"m",row[2]])' in D().createrecord_code(GPLanguage(), ["n", "m"])
 
 
+@needs_sage
+def test_local_url(app):
+    from lmfdb_utils.users.main import local_url
+    with app.test_request_context("/users/login", base_url="https://site.example"):
+        assert local_url("/knowledge/?a=1#b") == "/knowledge/?a=1#b"
+        assert local_url("https://site.example/Example/65") == "/Example/65"
+        for url in [None, "", "https://evil.example/", "//evil.example/", "javascript:alert(1)",
+                    "https://site.example@evil.example/", "https://site.example.evil.example/"]:
+            assert local_url(url) is None, url
+        # accepted, but only as paths on this website
+        for url in ["/\\evil.example", "https://site.example//evil.example", "\\\\evil.example"]:
+            assert not (local_url(url) or "/x").startswith(("//", "/\\")), url
+
+
 def make_checkout(path, files):
     path.mkdir()
     for name, text in files.items():

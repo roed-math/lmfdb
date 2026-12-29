@@ -5,11 +5,12 @@
 import flask
 import logging
 from functools import wraps
+from urllib.parse import urljoin, urlparse, urlunparse
 from flask import render_template, request, url_for, make_response
 from flask_login import login_required, login_user, current_user, logout_user, LoginManager
 from ..utilities import flash_error
 from ..site import current_site
-from markupsafe import Markup
+from markupsafe import Markup, escape
 
 from . import login_page
 
@@ -24,7 +25,9 @@ from .pwdmanager import userdb, LmfdbUser, LmfdbAnonymousUser
 
 @login_manager.user_loader
 def load_user(userid):
-    return LmfdbUser(userid)
+    user = LmfdbUser(userid)
+    # None logs out the session of an account that no longer exists
+    return user if user.exists else None
 
 login_manager.login_view = "users.info"
 
@@ -81,6 +84,21 @@ def body_class():
 # user_login_confirmed.connect(log_login_callback)
 
 
+def local_url(url):
+    """
+    The address ``url`` without its scheme and host if it is on this website,
+    and otherwise None: where to go after logging in or out comes from the
+    request, which must not be able to send users to another website.
+    """
+    if not url:
+        return None
+    parts = urlparse(urljoin(request.host_url, url))
+    if parts.scheme not in ("http", "https") or parts.netloc != request.host:
+        return None
+    # browsers read // or /\ at the start of an address as the start of a host
+    return urlunparse(("", "", "/" + parts.path.lstrip("/\\"), parts.params, parts.query, parts.fragment))
+
+
 def base_bread():
     return [('Users', url_for(".list"))]
 
@@ -103,6 +121,9 @@ def list():
 @login_page.route("/change_colors/<int:scheme>")
 @login_required
 def change_colors(scheme):
+    if scheme not in current_site().color_schemes():
+        flash_error("There is no color scheme %s", scheme)
+        return flask.redirect(url_for(".info"))
     userid = current_user.get_id()
     userdb.change_colors(userid, scheme)
     flask.flash(Markup("Color scheme successfully changed"))
@@ -146,7 +167,7 @@ def profile(userid):
     from ..knowledge.knowl import knowldb
     userknowls = knowldb.search(author=userid, sort=['title'])
     return render_template("user-detail.html", user=user,
-                           title="%s" % user.name, bread=bread, userknowls=userknowls)
+                           title=escape(user.name), bread=bread, userknowls=userknowls)
 
 
 @login_page.route("/login", methods=["POST"])
@@ -165,7 +186,7 @@ def login(**kwargs):
         flask.flash(Markup("Hello {}, your login was successful!").format(user.name))
         logger.info("login: '%s' - '%s'" % (user.get_id(), user.name))
         # FIXME add color cookie, see change_colors
-        return flask.redirect(nxt or url_for(".info"))
+        return flask.redirect(local_url(nxt) or url_for(".info"))
     flash_error("Oops! Wrong username or password.")
     return flask.redirect(url_for(".info"))
 
@@ -301,7 +322,7 @@ def logout():
     # FIXME delete color cookie
     logout_user()
     flask.flash(Markup("You are logged out now. Have a nice day!"))
-    return flask.redirect(request.args.get("next") or request.referrer or url_for('.info'))
+    return flask.redirect(local_url(request.args.get("next")) or local_url(request.referrer) or url_for('.info'))
 
 
 @login_page.route("/admin")
